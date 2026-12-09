@@ -120,6 +120,25 @@ final class HistoryRulesTest extends TestCase
         self::assertSame([], $summary['incidents']);
     }
 
+    public function testBlipIsClassifiedPerRowWhenAnotherRowSharesItsSecond(): void
+    {
+        $now = new DateTimeImmutable('2026-10-04 12:00:00', new DateTimeZone('UTC'));
+        $summary = history_summarize([
+            ['checked_at' => '2026-10-03 01:00:00', 'online' => false, 'ping_ms' => null],
+            ['checked_at' => '2026-10-03 01:00:00', 'online' => true, 'ping_ms' => 10],
+            ['checked_at' => '2026-10-03 01:00:00', 'online' => false, 'ping_ms' => null],
+            ['checked_at' => '2026-10-03 01:05:00', 'online' => false, 'ping_ms' => null],
+        ], $now);
+        $byDate = $this->daysByDate($summary['days']);
+
+        self::assertSame([['at' => '2026-10-03 01:00:00']], $summary['blips']);
+        self::assertCount(1, $summary['incidents']);
+        self::assertSame(1, $byDate['2026-10-03']['blips']);
+        self::assertSame(3, $byDate['2026-10-03']['samples']);
+        self::assertSame(1, $byDate['2026-10-03']['online']);
+        self::assertEqualsWithDelta(100 / 3, $summary['uptime'], 0.000001);
+    }
+
     public function testConfirmedDowntimeKeepsItsColorWhenTheDayAlsoHasABlip(): void
     {
         $now = new DateTimeImmutable('2026-10-04 12:00:00', new DateTimeZone('UTC'));
