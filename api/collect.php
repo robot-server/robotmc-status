@@ -146,7 +146,8 @@ $performed = collect_perform($presented, $expected, static function () use (
                 if ($favicon !== null && $serverId > 0) {
                     checks_save_favicon($pdo, $serverId, $favicon);
                 }
-            }
+            },
+            'probe_confirm_sleep'
         );
     } catch (Throwable $e) {
         error_log($e->getMessage());
