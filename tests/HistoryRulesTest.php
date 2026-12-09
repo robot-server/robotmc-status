@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\TestCase;
 
+require_once dirname(__DIR__) . '/lib/store.php';
+
 final class HistoryRulesTest extends TestCase
 {
     public function testSeoulDayBoundarySplitsOneUtcEveningAcrossTwoSeoulDates(): void
@@ -184,6 +186,54 @@ final class HistoryRulesTest extends TestCase
         $byDate = $this->daysByDate($days);
         self::assertEqualsWithDelta(20.0, $byDate['2026-10-04']['avg_ping'], 0.000001);
         self::assertSame(3, $byDate['2026-10-04']['samples']);
+    }
+
+    public function testIncidentCrossingWindowStartUsesSampleBeforeWindowButNotItsUptime(): void
+    {
+        $now = new DateTimeImmutable('2026-12-09 03:00:00', new DateTimeZone('UTC'));
+        $windowStart = history_window_start_utc($now);
+        self::assertSame('2026-09-10 15:00:00', $windowStart->format('Y-m-d H:i:s'));
+        self::assertSame('2026-09-10 14:50:00', history_incident_lookback_start_utc($now)->format('Y-m-d H:i:s'));
+
+        $summary = history_summarize([
+            ['checked_at' => '2026-09-10 14:30:00', 'online' => false, 'ping_ms' => null],
+            ['checked_at' => '2026-09-10 14:35:00', 'online' => false, 'ping_ms' => null],
+            ['checked_at' => '2026-09-10 14:55:00', 'online' => false, 'ping_ms' => null],
+            ['checked_at' => '2026-09-10 15:01:00', 'online' => false, 'ping_ms' => null],
+            ['checked_at' => '2026-09-10 15:06:00', 'online' => true, 'ping_ms' => 10],
+        ], $now);
+
+        self::assertCount(1, $summary['incidents']);
+        self::assertSame('2026-09-10 14:55:00', $summary['incidents'][0]['start']);
+        self::assertSame('2026-09-10 15:01:00', $summary['incidents'][0]['end']);
+        self::assertSame(360, $summary['incidents'][0]['duration_seconds']);
+
+        $byDate = $this->daysByDate($summary['days']);
+        self::assertSame(2, $byDate['2026-09-11']['samples']);
+        self::assertSame(1, $byDate['2026-09-11']['online']);
+        self::assertSame(50.0, $summary['uptime']);
+
+        $beforeOnly = history_summarize([
+            ['checked_at' => '2026-09-10 14:52:00', 'online' => false, 'ping_ms' => null],
+            ['checked_at' => '2026-09-10 14:57:00', 'online' => false, 'ping_ms' => null],
+        ], $now);
+        self::assertSame([], $beforeOnly['incidents']);
+        self::assertTrue($beforeOnly['empty']);
+    }
+
+    public function testPruneKeepsSamplesTheIncidentLookbackReadsJustBeforeSeoulMidnight(): void
+    {
+        $pdo = new PDO('sqlite::memory:');
+        $pdo->exec('CREATE TABLE robotmc_status (checked_at TEXT NOT NULL)');
+        $now = new DateTimeImmutable('2026-12-09 14:59:00', new DateTimeZone('UTC'));
+        $lookbackStart = history_incident_lookback_start_utc($now)->format('Y-m-d H:i:s');
+        $insert = $pdo->prepare('INSERT INTO robotmc_status (checked_at) VALUES (:at)');
+        $insert->execute(['at' => $lookbackStart]);
+
+        checks_prune($pdo, $now);
+
+        $kept = $pdo->query('SELECT checked_at FROM robotmc_status')->fetchAll(PDO::FETCH_COLUMN);
+        self::assertSame([$lookbackStart], $kept);
     }
 
     /**

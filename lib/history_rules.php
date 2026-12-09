@@ -56,6 +56,15 @@ function history_window_start_utc(DateTimeImmutable $now): DateTimeImmutable
         ->setTimezone(new DateTimeZone('UTC'));
 }
 
+/**
+ * 기록 조회 시작 시각. 90일 범위 첫 샘플이 범위 밖 샘플과 이어진 장애인지 판단하도록
+ * 장애 간격만큼 앞의 샘플까지 읽는다. 가동률 집계에는 쓰지 않는다.
+ */
+function history_incident_lookback_start_utc(DateTimeImmutable $now): DateTimeImmutable
+{
+    return history_window_start_utc($now)->modify('-' . HISTORY_INCIDENT_GAP_SECONDS . ' seconds');
+}
+
 function history_uptime_percent(int $online, int $samples): ?float
 {
     if ($samples <= 0) {
@@ -223,6 +232,9 @@ function history_summarize(array $checks, DateTimeImmutable $now): array
         $window[$day['date']] = true;
     }
 
+    $windowStart = history_window_start_utc($now);
+    $lookbackStart = history_incident_lookback_start_utc($now);
+    $lookback = [];
     $inWindow = [];
     $samples = 0;
     $online = 0;
@@ -230,6 +242,9 @@ function history_summarize(array $checks, DateTimeImmutable $now): array
     foreach ($checks as $check) {
         $at = history_parse_utc((string) $check['checked_at']);
         if (!isset($window[history_seoul_day($at)])) {
+            if ($at >= $lookbackStart && $at < $windowStart) {
+                $lookback[] = $check;
+            }
             continue;
         }
         $inWindow[] = $check;
@@ -243,11 +258,20 @@ function history_summarize(array $checks, DateTimeImmutable $now): array
         }
     }
 
+    // 범위 앞 샘플은 범위 안 샘플과 이어진 장애를 확인하는 데만 쓰고, 범위와 겹치는 장애만 남긴다.
+    $windowStartText = $windowStart->format('Y-m-d H:i:s');
+    $incidents = array_values(array_filter(
+        history_incidents(array_merge($lookback, $inWindow)),
+        static function (array $incident) use ($windowStartText): bool {
+            return $incident['end'] >= $windowStartText;
+        }
+    ));
+
     return [
         'days' => $days,
         'uptime' => history_uptime_percent($online, $samples),
         'last_checked_at' => $last,
-        'incidents' => history_incidents($inWindow),
+        'incidents' => $incidents,
         'empty' => $samples === 0,
     ];
 }

@@ -21,7 +21,7 @@ try {
     checks_ensure_schema($pdo);
     $servers = checks_servers($pdo);
     $now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
-    $rows = checks_since($pdo, history_window_start_utc($now));
+    $rows = checks_since($pdo, history_incident_lookback_start_utc($now));
     echo json_encode([
         'servers' => history_summarize_servers($rows, $servers, $now),
     ], JSON_UNESCAPED_UNICODE);
