@@ -7,49 +7,67 @@ require_once dirname(__DIR__) . '/lib/probe.php';
 
 final class ProbeConfirmTest extends TestCase
 {
-    public function testOnlineOnFirstAttemptDoesNotRetry(): void
+    public function testOnlineOnFirstAttemptDoesNotRetryOrWait(): void
     {
-        $calls = 0;
-        $result = probe_confirm(static function () use (&$calls): array {
-            $calls++;
-            return ['online' => true, 'ping' => 12, 'data' => ['ok' => true], 'error' => null];
-        }, PROBE_CONFIRM_ATTEMPTS);
+        $events = [];
+        $result = probe_confirm(
+            static function () use (&$events): array {
+                $events[] = 'probe';
+                return ['online' => true, 'ping' => 12, 'data' => ['ok' => true], 'error' => null];
+            },
+            PROBE_CONFIRM_ATTEMPTS,
+            static function () use (&$events): void {
+                $events[] = 'wait';
+            }
+        );
 
-        self::assertSame(1, $calls);
+        self::assertSame(['probe'], $events);
         self::assertTrue($result['online']);
         self::assertSame(12, $result['ping']);
     }
 
-    public function testLaterOnlineAttemptIsKept(): void
+    public function testLaterOnlineAttemptIsKeptAfterWaiting(): void
     {
-        $calls = 0;
-        $result = probe_confirm(static function () use (&$calls): array {
-            $calls++;
-            if ($calls < 3) {
-                return ['online' => false, 'ping' => null, 'data' => null, 'error' => 'timeout'];
+        $events = [];
+        $result = probe_confirm(
+            static function () use (&$events): array {
+                $events[] = 'probe';
+                if (self::probeCount($events) < 3) {
+                    return ['online' => false, 'ping' => null, 'data' => null, 'error' => 'timeout'];
+                }
+                return ['online' => true, 'ping' => 40, 'data' => null, 'error' => null];
+            },
+            PROBE_CONFIRM_ATTEMPTS,
+            static function () use (&$events): void {
+                $events[] = 'wait';
             }
-            return ['online' => true, 'ping' => 40, 'data' => null, 'error' => null];
-        }, PROBE_CONFIRM_ATTEMPTS);
+        );
 
-        self::assertSame(3, $calls);
+        self::assertSame(['probe', 'wait', 'probe', 'wait', 'probe'], $events);
         self::assertTrue($result['online']);
         self::assertSame(40, $result['ping']);
     }
 
-    public function testEveryAttemptOfflineReturnsTheLastFailure(): void
+    public function testEveryAttemptOfflineReturnsTheLastFailureWithoutTrailingWait(): void
     {
-        $calls = 0;
-        $result = probe_confirm(static function () use (&$calls): array {
-            $calls++;
-            return ['online' => false, 'ping' => null, 'data' => null, 'error' => 'fail-' . $calls];
-        }, PROBE_CONFIRM_ATTEMPTS);
+        $events = [];
+        $result = probe_confirm(
+            static function () use (&$events): array {
+                $events[] = 'probe';
+                return ['online' => false, 'ping' => null, 'data' => null, 'error' => 'fail-' . self::probeCount($events)];
+            },
+            PROBE_CONFIRM_ATTEMPTS,
+            static function () use (&$events): void {
+                $events[] = 'wait';
+            }
+        );
 
-        self::assertSame(PROBE_CONFIRM_ATTEMPTS, $calls);
+        self::assertSame(['probe', 'wait', 'probe', 'wait', 'probe'], $events);
         self::assertFalse($result['online']);
         self::assertSame('fail-' . PROBE_CONFIRM_ATTEMPTS, $result['error']);
     }
 
-    public function testOnlineResultRespondsWithoutDeferring(): void
+    public function testOnlineResultRespondsWithoutDeferringOrWaiting(): void
     {
         $events = [];
         $result = probe_confirm_deferred(
@@ -60,6 +78,9 @@ final class ProbeConfirmTest extends TestCase
             PROBE_CONFIRM_ATTEMPTS,
             static function () use (&$events): void {
                 $events[] = 'respond';
+            },
+            static function () use (&$events): void {
+                $events[] = 'wait';
             }
         );
 
@@ -67,15 +88,13 @@ final class ProbeConfirmTest extends TestCase
         self::assertTrue($result['online']);
     }
 
-    public function testFirstFailureRespondsBeforeRemainingProbes(): void
+    public function testFirstFailureRespondsBeforeWaitingAndRemainingProbes(): void
     {
         $events = [];
         $result = probe_confirm_deferred(
             static function () use (&$events): array {
                 $events[] = 'probe';
-                $attempt = count(array_filter($events, static function (string $event): bool {
-                    return $event === 'probe';
-                }));
+                $attempt = self::probeCount($events);
                 if ($attempt < PROBE_CONFIRM_ATTEMPTS) {
                     return ['online' => false, 'ping' => null, 'data' => null, 'error' => 'fail-' . $attempt];
                 }
@@ -84,10 +103,13 @@ final class ProbeConfirmTest extends TestCase
             PROBE_CONFIRM_ATTEMPTS,
             static function () use (&$events): void {
                 $events[] = 'respond';
+            },
+            static function () use (&$events): void {
+                $events[] = 'wait';
             }
         );
 
-        self::assertSame(['probe', 'respond', 'probe', 'probe'], $events);
+        self::assertSame(['probe', 'respond', 'wait', 'probe', 'wait', 'probe'], $events);
         self::assertTrue($result['online']);
         self::assertSame(7, $result['ping']);
     }
@@ -98,19 +120,27 @@ final class ProbeConfirmTest extends TestCase
         $result = probe_confirm_deferred(
             static function () use (&$events): array {
                 $events[] = 'probe';
-                $attempt = count(array_filter($events, static function (string $event): bool {
-                    return $event === 'probe';
-                }));
-                return ['online' => false, 'ping' => null, 'data' => null, 'error' => 'fail-' . $attempt];
+                return ['online' => false, 'ping' => null, 'data' => null, 'error' => 'fail-' . self::probeCount($events)];
             },
             PROBE_CONFIRM_ATTEMPTS,
             static function () use (&$events): void {
                 $events[] = 'respond';
+            },
+            static function () use (&$events): void {
+                $events[] = 'wait';
             }
         );
 
-        self::assertSame(['probe', 'respond', 'probe', 'probe'], $events);
+        self::assertSame(['probe', 'respond', 'wait', 'probe', 'wait', 'probe'], $events);
         self::assertFalse($result['online']);
         self::assertSame('fail-' . PROBE_CONFIRM_ATTEMPTS, $result['error']);
+    }
+
+    /** @param list<string> $events */
+    private static function probeCount(array $events): int
+    {
+        return count(array_filter($events, static function (string $event): bool {
+            return $event === 'probe';
+        }));
     }
 }

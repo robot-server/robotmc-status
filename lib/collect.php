@@ -51,6 +51,7 @@ function collect_due_servers(array $servers, DateTimeImmutable $now, callable $l
  * @param callable(string, int): array{online: bool, ping: ?int, data: ?array, error: ?string} $probeOnce
  * @param callable(array<string, mixed>): void $respond
  * @param callable(string, int, array{online: bool, ping: ?int, data: ?array, error: ?string}): void $insert
+ * @param callable(): void $wait 재시도 사이에 호출한다. 수집은 probe_confirm_sleep을 넘긴다.
  */
 function collect_servers(
     array $servers,
@@ -58,7 +59,8 @@ function collect_servers(
     callable $latestAt,
     callable $probeOnce,
     callable $respond,
-    callable $insert
+    callable $insert,
+    callable $wait
 ): ?string {
     if ($servers === []) {
         return 'no servers';
@@ -81,7 +83,8 @@ function collect_servers(
             static function () use (&$responded, $respond): void {
                 $responded = true;
                 $respond(['confirming' => true]);
-            }
+            },
+            $wait
         );
         $insert((string) $server['host'], (int) $server['port'], $probe);
         if (!$responded) {
@@ -99,7 +102,8 @@ function collect_servers(
             static function () use ($probeOnce, $server): array {
                 return $probeOnce((string) $server['host'], (int) $server['port']);
             },
-            PROBE_CONFIRM_ATTEMPTS
+            PROBE_CONFIRM_ATTEMPTS,
+            $wait
         );
         $insert((string) $server['host'], (int) $server['port'], $probe);
     }

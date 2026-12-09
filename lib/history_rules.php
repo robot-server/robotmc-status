@@ -10,6 +10,7 @@ require_once __DIR__ . '/servers.php';
 
 const HISTORY_DAYS = 90;
 const HISTORY_INCIDENT_GAP_SECONDS = 600;
+const HISTORY_INCIDENT_MIN_SAMPLES = 2;
 
 function history_parse_utc(string $value): DateTimeImmutable
 {
@@ -53,6 +54,15 @@ function history_window_start_utc(DateTimeImmutable $now): DateTimeImmutable
     $dates = history_window_dates($now);
     return (new DateTimeImmutable($dates[0] . ' 00:00:00', new DateTimeZone('Asia/Seoul')))
         ->setTimezone(new DateTimeZone('UTC'));
+}
+
+/**
+ * 기록 조회 시작 시각. 90일 범위 첫 샘플이 범위 밖 샘플과 이어진 장애인지 판단하도록
+ * 장애 간격만큼 앞의 샘플까지 읽는다. 가동률 집계에는 쓰지 않는다.
+ */
+function history_incident_lookback_start_utc(DateTimeImmutable $now): DateTimeImmutable
+{
+    return history_window_start_utc($now)->modify('-' . HISTORY_INCIDENT_GAP_SECONDS . ' seconds');
 }
 
 function history_uptime_percent(int $online, int $samples): ?float
@@ -136,6 +146,8 @@ function history_bucket_days(array $checks, DateTimeImmutable $now): array
 
 /**
  * 오프라인이 이어지고 맞닿은 샘플 간격이 10분 이하인 구간만 하나의 장애다.
+ * 오프라인 샘플이 하나뿐인 구간은 길이를 알 수 없는 순간 끊김이라 장애로 치지 않는다.
+ * 그 샘플은 가동률과 날짜 색에는 그대로 들어간다.
  * 길이는 첫 샘플부터 마지막 샘플까지이며, 그 뒤의 빈 시간이나 현재 시각까지 늘리지 않는다.
  *
  * @param list<array<string, mixed>> $checks
@@ -172,11 +184,12 @@ function history_incidents(array $checks): array
         $continues = $current !== null && $gap !== null && $gap <= HISTORY_INCIDENT_GAP_SECONDS;
         if ($continues) {
             $current['end'] = $item['at'];
+            $current['samples']++;
         } else {
             if ($current !== null) {
                 $runs[] = $current;
             }
-            $current = ['start' => $item['at'], 'end' => $item['at']];
+            $current = ['start' => $item['at'], 'end' => $item['at'], 'samples' => 1];
         }
         $previousAt = $item['at'];
     }
@@ -186,6 +199,9 @@ function history_incidents(array $checks): array
 
     $incidents = [];
     foreach ($runs as $run) {
+        if ($run['samples'] < HISTORY_INCIDENT_MIN_SAMPLES) {
+            continue;
+        }
         $incidents[] = [
             'start' => $run['start']->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s'),
             'end' => $run['end']->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s'),
@@ -216,6 +232,9 @@ function history_summarize(array $checks, DateTimeImmutable $now): array
         $window[$day['date']] = true;
     }
 
+    $windowStart = history_window_start_utc($now);
+    $lookbackStart = history_incident_lookback_start_utc($now);
+    $lookback = [];
     $inWindow = [];
     $samples = 0;
     $online = 0;
@@ -223,6 +242,9 @@ function history_summarize(array $checks, DateTimeImmutable $now): array
     foreach ($checks as $check) {
         $at = history_parse_utc((string) $check['checked_at']);
         if (!isset($window[history_seoul_day($at)])) {
+            if ($at >= $lookbackStart && $at < $windowStart) {
+                $lookback[] = $check;
+            }
             continue;
         }
         $inWindow[] = $check;
@@ -236,11 +258,20 @@ function history_summarize(array $checks, DateTimeImmutable $now): array
         }
     }
 
+    // 범위 앞 샘플은 범위 안 샘플과 이어진 장애를 확인하는 데만 쓰고, 범위와 겹치는 장애만 남긴다.
+    $windowStartText = $windowStart->format('Y-m-d H:i:s');
+    $incidents = array_values(array_filter(
+        history_incidents(array_merge($lookback, $inWindow)),
+        static function (array $incident) use ($windowStartText): bool {
+            return $incident['end'] >= $windowStartText;
+        }
+    ));
+
     return [
         'days' => $days,
         'uptime' => history_uptime_percent($online, $samples),
         'last_checked_at' => $last,
-        'incidents' => history_incidents($inWindow),
+        'incidents' => $incidents,
         'empty' => $samples === 0,
     ];
 }

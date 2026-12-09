@@ -27,6 +27,8 @@ final class CollectServersTest extends TestCase
                     static function (array $payload): void {
                     },
                     static function (string $host, int $port, array $probe): void {
+                    },
+                    static function (): void {
                     }
                 );
             });
@@ -51,6 +53,8 @@ final class CollectServersTest extends TestCase
             static function (array $payload): void {
             },
             static function (string $host, int $port, array $probe): void {
+            },
+            static function (): void {
             }
         );
         self::assertSame('no servers', $failure);
@@ -79,6 +83,9 @@ final class CollectServersTest extends TestCase
             },
             static function (string $host, int $port, array $probe) use (&$events): void {
                 $events[] = 'insert';
+            },
+            static function () use (&$events): void {
+                $events[] = 'wait';
             }
         );
         self::assertNull($failure);
@@ -154,11 +161,14 @@ final class CollectServersTest extends TestCase
             static function (string $host, int $port, array $probe) use (&$events, &$inserted): void {
                 $events[] = 'insert';
                 $inserted = $probe;
+            },
+            static function () use (&$events): void {
+                $events[] = 'wait';
             }
         );
 
         self::assertNull($failure);
-        self::assertSame(['probe', ['confirming' => true], 'probe', 'probe', 'insert'], $events);
+        self::assertSame(['probe', ['confirming' => true], 'wait', 'probe', 'wait', 'probe', 'insert'], $events);
         self::assertTrue($inserted['online']);
     }
 
@@ -200,6 +210,9 @@ final class CollectServersTest extends TestCase
             static function (string $host, int $port, array $probe) use (&$events, &$inserts): void {
                 $events[] = 'insert';
                 $inserts[] = [$host, $port, $probe['online']];
+            },
+            static function () use (&$events): void {
+                $events[] = 'wait';
             }
         );
 
@@ -217,6 +230,10 @@ final class CollectServersTest extends TestCase
         self::assertIsInt($confirmingAt);
         self::assertIsInt($firstProbeAt);
         self::assertLessThan($firstProbeAt, $confirmingAt);
+        self::assertSame(
+            [['confirming' => true], 'probe', 'wait', 'probe', 'wait', 'probe', 'insert'],
+            $events
+        );
     }
 
     /**
@@ -237,6 +254,9 @@ final class CollectServersTest extends TestCase
             },
             static function (string $host, int $port, array $probe) use (&$events): void {
                 $events[] = 'insert';
+            },
+            static function () use (&$events): void {
+                $events[] = 'wait';
             }
         );
     }
