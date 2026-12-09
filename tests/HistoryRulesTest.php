@@ -57,13 +57,20 @@ final class HistoryRulesTest extends TestCase
         self::assertSame(600, $joined[0]['duration_seconds']);
     }
 
-    public function testSingleOfflineSampleIsNotAnIncidentButStillCountsAsDowntime(): void
+    public function testSingleOfflineSampleIsABlipNotAnIncident(): void
     {
         $isolated = history_incidents([
             ['checked_at' => '2026-10-01 00:00:00', 'online' => false],
             ['checked_at' => '2026-10-01 00:20:00', 'online' => false],
         ]);
         self::assertSame([], $isolated);
+        self::assertSame([
+            ['at' => '2026-10-01 00:20:00'],
+            ['at' => '2026-10-01 00:00:00'],
+        ], history_blips([
+            ['checked_at' => '2026-10-01 00:00:00', 'online' => false],
+            ['checked_at' => '2026-10-01 00:20:00', 'online' => false],
+        ]));
 
         $brokenByOnline = history_incidents([
             ['checked_at' => '2026-10-01 05:00:00', 'online' => false],
@@ -71,18 +78,74 @@ final class HistoryRulesTest extends TestCase
             ['checked_at' => '2026-10-01 05:02:00', 'online' => false],
         ]);
         self::assertSame([], $brokenByOnline);
+        self::assertSame([], history_blips([
+            ['checked_at' => '2026-10-01 03:00:00', 'online' => false],
+            ['checked_at' => '2026-10-01 03:05:00', 'online' => false],
+        ]));
 
         $now = new DateTimeImmutable('2026-10-04 12:00:00', new DateTimeZone('UTC'));
         $summary = history_summarize([
             ['checked_at' => '2026-10-01 00:00:00', 'online' => false, 'ping_ms' => null],
         ], $now);
         $byDate = $this->daysByDate($summary['days']);
-        self::assertSame('red', $byDate['2026-10-01']['color']);
-        self::assertSame(0, $byDate['2026-10-01']['online']);
+        self::assertSame('lime', $byDate['2026-10-01']['color']);
+        self::assertSame(0, $byDate['2026-10-01']['samples']);
+        self::assertSame(1, $byDate['2026-10-01']['blips']);
+        self::assertNull($byDate['2026-10-01']['uptime']);
         self::assertSame('gray', $byDate['2026-10-02']['color']);
-        self::assertSame(0, $byDate['2026-10-02']['samples']);
-        self::assertSame(0.0, $summary['uptime']);
+        self::assertSame(0, $byDate['2026-10-02']['blips']);
+        self::assertNull($summary['uptime']);
         self::assertSame([], $summary['incidents']);
+        self::assertSame([['at' => '2026-10-01 00:00:00']], $summary['blips']);
+        self::assertFalse($summary['empty']);
+        self::assertSame('2026-10-01 00:00:00', $summary['last_checked_at']);
+    }
+
+    public function testBlipKeepsUptimeAndTurnsAnOtherwiseCleanDayLime(): void
+    {
+        $now = new DateTimeImmutable('2026-10-04 12:00:00', new DateTimeZone('UTC'));
+        $summary = history_summarize([
+            ['checked_at' => '2026-10-03 01:00:00', 'online' => true, 'ping_ms' => 10],
+            ['checked_at' => '2026-10-03 01:05:00', 'online' => false, 'ping_ms' => null],
+            ['checked_at' => '2026-10-03 01:10:00', 'online' => true, 'ping_ms' => 20],
+        ], $now);
+        $byDate = $this->daysByDate($summary['days']);
+
+        self::assertSame('lime', $byDate['2026-10-03']['color']);
+        self::assertSame(2, $byDate['2026-10-03']['samples']);
+        self::assertSame(1, $byDate['2026-10-03']['blips']);
+        self::assertSame(100.0, $byDate['2026-10-03']['uptime']);
+        self::assertSame(100.0, $summary['uptime']);
+        self::assertSame([['at' => '2026-10-03 01:05:00']], $summary['blips']);
+        self::assertSame([], $summary['incidents']);
+    }
+
+    public function testConfirmedDowntimeKeepsItsColorWhenTheDayAlsoHasABlip(): void
+    {
+        $now = new DateTimeImmutable('2026-10-04 12:00:00', new DateTimeZone('UTC'));
+        $checks = [];
+        for ($i = 0; $i < 18; $i++) {
+            $checks[] = [
+                'checked_at' => sprintf('2026-10-03 %02d:%02d:00', intdiv($i * 20, 60), ($i * 20) % 60),
+                'online' => true,
+                'ping_ms' => 10,
+            ];
+        }
+        $checks[] = ['checked_at' => '2026-10-03 01:05:00', 'online' => false, 'ping_ms' => null];
+        $checks[] = ['checked_at' => '2026-10-03 07:00:00', 'online' => false, 'ping_ms' => null];
+        $checks[] = ['checked_at' => '2026-10-03 07:05:00', 'online' => false, 'ping_ms' => null];
+        $summary = history_summarize($checks, $now);
+        $byDate = $this->daysByDate($summary['days']);
+
+        self::assertSame('yellow', $byDate['2026-10-03']['color']);
+        self::assertSame(20, $byDate['2026-10-03']['samples']);
+        self::assertSame(18, $byDate['2026-10-03']['online']);
+        self::assertSame(1, $byDate['2026-10-03']['blips']);
+        self::assertCount(1, $summary['incidents']);
+        self::assertSame([['at' => '2026-10-03 01:05:00']], $summary['blips']);
+        self::assertSame('lime', history_color(0, 0, 1));
+        self::assertSame('lime', history_color(4, 4, 1));
+        self::assertSame('red', history_color(10, 8, 1));
     }
 
     public function testPartialDayAtNinetyPercentIsYellowAndUnderNinetyIsRed(): void
@@ -212,12 +275,20 @@ final class HistoryRulesTest extends TestCase
         self::assertSame(2, $byDate['2026-09-11']['samples']);
         self::assertSame(1, $byDate['2026-09-11']['online']);
         self::assertSame(50.0, $summary['uptime']);
+        self::assertSame([], $summary['blips']);
 
         $beforeOnly = history_summarize([
             ['checked_at' => '2026-09-10 14:52:00', 'online' => false, 'ping_ms' => null],
             ['checked_at' => '2026-09-10 14:57:00', 'online' => false, 'ping_ms' => null],
         ], $now);
         self::assertSame([], $beforeOnly['incidents']);
+
+        $blipBeforeOnly = history_summarize([
+            ['checked_at' => '2026-09-10 14:55:00', 'online' => false, 'ping_ms' => null],
+            ['checked_at' => '2026-09-10 15:05:00', 'online' => true, 'ping_ms' => 10],
+        ], $now);
+        self::assertSame([], $blipBeforeOnly['blips']);
+        self::assertSame('green', $this->daysByDate($blipBeforeOnly['days'])['2026-09-11']['color']);
         self::assertTrue($beforeOnly['empty']);
     }
 

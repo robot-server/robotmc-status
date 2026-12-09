@@ -73,13 +73,17 @@ function history_uptime_percent(int $online, int $samples): ?float
     return ($online / $samples) * 100;
 }
 
-function history_color(int $samples, int $online): string
+/**
+ * 확인된 오프라인이 없는 날에 순간 끊김이 있으면 연두(lime)다.
+ * 확인된 오프라인이 있으면 순간 끊김과 무관하게 가동률로 노랑과 빨강을 가른다.
+ */
+function history_color(int $samples, int $online, int $blips = 0): string
 {
     if ($samples <= 0) {
-        return 'gray';
+        return $blips > 0 ? 'lime' : 'gray';
     }
     if ($online === $samples) {
-        return 'green';
+        return $blips > 0 ? 'lime' : 'green';
     }
     $uptime = history_uptime_percent($online, $samples);
     if ($uptime !== null && $uptime >= 90.0) {
@@ -107,10 +111,11 @@ function history_average_ping(array $values): ?float
 }
 
 /**
- * @param list<array<string, mixed>> $checks
- * @return list<array{date: string, samples: int, online: int, uptime: ?float, avg_ping: ?float, color: string}>
+ * @param list<array<string, mixed>> $checks 순간 끊김 샘플은 빼고 넘긴다.
+ * @param array<string, int> $blipsByDay 한국 시간 날짜별 순간 끊김 수
+ * @return list<array{date: string, samples: int, online: int, blips: int, uptime: ?float, avg_ping: ?float, color: string}>
  */
-function history_bucket_days(array $checks, DateTimeImmutable $now): array
+function history_bucket_days(array $checks, DateTimeImmutable $now, array $blipsByDay = []): array
 {
     $groups = [];
     foreach (history_window_dates($now) as $date) {
@@ -132,28 +137,27 @@ function history_bucket_days(array $checks, DateTimeImmutable $now): array
 
     $days = [];
     foreach ($groups as $date => $group) {
+        $blips = (int) ($blipsByDay[$date] ?? 0);
         $days[] = [
             'date' => $date,
             'samples' => $group['samples'],
             'online' => $group['online'],
+            'blips' => $blips,
             'uptime' => history_uptime_percent($group['online'], $group['samples']),
             'avg_ping' => history_average_ping($group['pings']),
-            'color' => history_color($group['samples'], $group['online']),
+            'color' => history_color($group['samples'], $group['online'], $blips),
         ];
     }
     return $days;
 }
 
 /**
- * 오프라인이 이어지고 맞닿은 샘플 간격이 10분 이하인 구간만 하나의 장애다.
- * 오프라인 샘플이 하나뿐인 구간은 길이를 알 수 없는 순간 끊김이라 장애로 치지 않는다.
- * 그 샘플은 가동률과 날짜 색에는 그대로 들어간다.
- * 길이는 첫 샘플부터 마지막 샘플까지이며, 그 뒤의 빈 시간이나 현재 시각까지 늘리지 않는다.
+ * 오프라인이 이어지고 맞닿은 샘플 간격이 10분 이하인 샘플들을 한 구간으로 묶는다.
  *
  * @param list<array<string, mixed>> $checks
- * @return list<array{start: string, end: string, duration_seconds: int}>
+ * @return list<array{start: DateTimeImmutable, end: DateTimeImmutable, samples: int}>
  */
-function history_incidents(array $checks): array
+function history_offline_runs(array $checks): array
 {
     $items = [];
     foreach ($checks as $check) {
@@ -196,15 +200,31 @@ function history_incidents(array $checks): array
     if ($current !== null) {
         $runs[] = $current;
     }
+    return $runs;
+}
 
+function history_format_utc(DateTimeImmutable $instant): string
+{
+    return $instant->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+}
+
+/**
+ * 오프라인 샘플이 2개 이상 이어진 구간만 장애다.
+ * 길이는 첫 샘플부터 마지막 샘플까지이며, 그 뒤의 빈 시간이나 현재 시각까지 늘리지 않는다.
+ *
+ * @param list<array<string, mixed>> $checks
+ * @return list<array{start: string, end: string, duration_seconds: int}>
+ */
+function history_incidents(array $checks): array
+{
     $incidents = [];
-    foreach ($runs as $run) {
+    foreach (history_offline_runs($checks) as $run) {
         if ($run['samples'] < HISTORY_INCIDENT_MIN_SAMPLES) {
             continue;
         }
         $incidents[] = [
-            'start' => $run['start']->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s'),
-            'end' => $run['end']->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s'),
+            'start' => history_format_utc($run['start']),
+            'end' => history_format_utc($run['end']),
             'duration_seconds' => $run['end']->getTimestamp() - $run['start']->getTimestamp(),
         ];
     }
@@ -215,29 +235,48 @@ function history_incidents(array $checks): array
 }
 
 /**
+ * 앞뒤 샘플과 이어지지 않은 오프라인 샘플 하나는 순간 끊김이다.
+ * 길이를 알 수 없고 실제로 끊겼는지도 확인되지 않아 장애와 가동률에 넣지 않는다.
+ *
+ * @param list<array<string, mixed>> $checks
+ * @return list<array{at: string}>
+ */
+function history_blips(array $checks): array
+{
+    $blips = [];
+    foreach (history_offline_runs($checks) as $run) {
+        if ($run['samples'] >= HISTORY_INCIDENT_MIN_SAMPLES) {
+            continue;
+        }
+        $blips[] = ['at' => history_format_utc($run['start'])];
+    }
+    usort($blips, static function (array $a, array $b): int {
+        return strcmp($b['at'], $a['at']);
+    });
+    return $blips;
+}
+
+/**
+ * 범위 앞 샘플은 범위 안 첫 샘플이 장애나 순간 끊김인지 가르는 데만 쓴다.
+ * 순간 끊김 샘플은 가동률과 샘플 수에서 빼고 날짜별 개수로만 센다.
+ *
  * @param list<array<string, mixed>> $checks
  * @return array{
- *   days: list<array{date: string, samples: int, online: int, uptime: ?float, avg_ping: ?float, color: string}>,
+ *   days: list<array{date: string, samples: int, online: int, blips: int, uptime: ?float, avg_ping: ?float, color: string}>,
  *   uptime: ?float,
  *   last_checked_at: ?string,
  *   incidents: list<array{start: string, end: string, duration_seconds: int}>,
+ *   blips: list<array{at: string}>,
  *   empty: bool
  * }
  */
 function history_summarize(array $checks, DateTimeImmutable $now): array
 {
-    $days = history_bucket_days($checks, $now);
-    $window = [];
-    foreach ($days as $day) {
-        $window[$day['date']] = true;
-    }
-
+    $window = array_flip(history_window_dates($now));
     $windowStart = history_window_start_utc($now);
     $lookbackStart = history_incident_lookback_start_utc($now);
     $lookback = [];
     $inWindow = [];
-    $samples = 0;
-    $online = 0;
     $last = null;
     foreach ($checks as $check) {
         $at = history_parse_utc((string) $check['checked_at']);
@@ -248,31 +287,57 @@ function history_summarize(array $checks, DateTimeImmutable $now): array
             continue;
         }
         $inWindow[] = $check;
-        $samples++;
-        if (history_is_online($check['online'] ?? false)) {
-            $online++;
-        }
-        $stamp = $at->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+        $stamp = history_format_utc($at);
         if ($last === null || $stamp > $last) {
             $last = $stamp;
         }
     }
 
-    // 범위 앞 샘플은 범위 안 샘플과 이어진 장애를 확인하는 데만 쓰고, 범위와 겹치는 장애만 남긴다.
-    $windowStartText = $windowStart->format('Y-m-d H:i:s');
+    $judged = array_merge($lookback, $inWindow);
+    $windowStartText = history_format_utc($windowStart);
     $incidents = array_values(array_filter(
-        history_incidents(array_merge($lookback, $inWindow)),
+        history_incidents($judged),
         static function (array $incident) use ($windowStartText): bool {
             return $incident['end'] >= $windowStartText;
         }
     ));
+    $blips = array_values(array_filter(
+        history_blips($judged),
+        static function (array $blip) use ($windowStartText): bool {
+            return $blip['at'] >= $windowStartText;
+        }
+    ));
+
+    $blipAt = [];
+    foreach ($blips as $blip) {
+        $blipAt[$blip['at']] = true;
+    }
+    $confirmed = [];
+    $blipsByDay = [];
+    $samples = 0;
+    $online = 0;
+    foreach ($inWindow as $check) {
+        $at = history_parse_utc((string) $check['checked_at']);
+        $isOnline = history_is_online($check['online'] ?? false);
+        if (!$isOnline && isset($blipAt[history_format_utc($at)])) {
+            $day = history_seoul_day($at);
+            $blipsByDay[$day] = ($blipsByDay[$day] ?? 0) + 1;
+            continue;
+        }
+        $confirmed[] = $check;
+        $samples++;
+        if ($isOnline) {
+            $online++;
+        }
+    }
 
     return [
-        'days' => $days,
+        'days' => history_bucket_days($confirmed, $now, $blipsByDay),
         'uptime' => history_uptime_percent($online, $samples),
         'last_checked_at' => $last,
         'incidents' => $incidents,
-        'empty' => $samples === 0,
+        'blips' => $blips,
+        'empty' => $inWindow === [],
     ];
 }
 
@@ -286,10 +351,11 @@ function history_summarize(array $checks, DateTimeImmutable $now): array
  *   host: string,
  *   port: int,
  *   name: string,
- *   days: list<array{date: string, samples: int, online: int, uptime: ?float, avg_ping: ?float, color: string}>,
+ *   days: list<array{date: string, samples: int, online: int, blips: int, uptime: ?float, avg_ping: ?float, color: string}>,
  *   uptime: ?float,
  *   last_checked_at: ?string,
  *   incidents: list<array{start: string, end: string, duration_seconds: int}>,
+ *   blips: list<array{at: string}>,
  *   empty: bool
  * }>
  */
@@ -329,6 +395,7 @@ function history_summarize_servers(array $checks, array $servers, DateTimeImmuta
             'uptime' => $summary['uptime'],
             'last_checked_at' => $summary['last_checked_at'],
             'incidents' => $summary['incidents'],
+            'blips' => $summary['blips'],
             'empty' => $summary['empty'],
         ];
     }

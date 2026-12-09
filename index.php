@@ -119,6 +119,9 @@ function index_refresh_bar(string $marginClass): void
         .history-cell[data-color="green"] {
             background: #22c55e;
         }
+        .history-cell[data-color="lime"] {
+            background: #a3e635;
+        }
         .history-cell[data-color="yellow"] {
             background: #facc15;
         }
@@ -768,18 +771,20 @@ function index_refresh_bar(string $marginClass): void
             }
         });
         list.replaceChildren();
-        const shown = incidentsOnDate(state, date);
+        const shown = [...incidentsOnDate(state, date)].sort((a, b) => String(b.start).localeCompare(String(a.start)));
         wrap.classList.toggle('is-hidden', shown.length === 0);
         if (label && date) {
             label.textContent = date + ' 끊긴 구간';
         }
         shown.forEach((incident) => {
             const item = document.createElement('li');
-            item.textContent = formatKst(incident.start)
-                + ' – '
-                + formatKst(incident.end)
-                + ' · '
-                + formatDuration(incident.duration_seconds);
+            item.textContent = incident.blip
+                ? formatKst(incident.start) + ' · 순간 끊김'
+                : formatKst(incident.start)
+                    + ' – '
+                    + formatKst(incident.end)
+                    + ' · '
+                    + formatDuration(incident.duration_seconds);
             list.appendChild(item);
         });
         syncIncidentFocus(block);
@@ -791,8 +796,11 @@ function index_refresh_bar(string $marginClass): void
         const cells = block.querySelectorAll('.history-cells .history-cell');
         const days = Array.isArray(data?.days) ? data.days : [];
         const incidents = Array.isArray(data?.incidents) ? data.incidents : [];
-        state.incidents = indexIncidentsByDate(incidents);
-        const allowed = { gray: true, green: true, yellow: true, red: true };
+        // 순간 끊김은 장애가 아니지만 같은 목록에서 시각을 보여 준다.
+        const blips = (Array.isArray(data?.blips) ? data.blips : [])
+            .map((blip) => ({ start: blip?.at, end: blip?.at, blip: true }));
+        state.incidents = indexIncidentsByDate([...incidents, ...blips]);
+        const allowed = { gray: true, green: true, lime: true, yellow: true, red: true };
         days.forEach((day, index) => {
             const cell = cells[index];
             if (!cell) {
@@ -806,11 +814,13 @@ function index_refresh_bar(string $marginClass): void
             const ping = day.avg_ping === null || day.avg_ping === undefined
                 ? '평균 핑 없음'
                 : '평균 핑 ' + Math.round(Number(day.avg_ping)) + 'ms';
+            const blipCount = Number(day.blips) || 0;
             const detail = [
                 String(day.date ?? ''),
                 '가동률 ' + (uptime === '없음' ? '없음' : uptime + '%'),
                 '샘플 ' + String(day.samples ?? 0),
-                ping
+                ping,
+                ...(blipCount > 0 ? ['순간 끊김 ' + blipCount + '회'] : [])
             ].join('\n');
             cell.removeAttribute('title');
             cell.setAttribute('aria-label', detail);
