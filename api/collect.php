@@ -93,7 +93,8 @@ $performed = collect_perform($presented, $expected, static function () use (
         $pdo = checks_pdo($config);
         checks_ensure_schema($pdo);
         if (!checks_collect_lock($pdo)) {
-            $failure = 'collect busy';
+            // 진행 중인 수집이 기록을 남기므로 이 호출은 할 일이 없다. 실패로 돌려주면 재시도만 쌓인다.
+            $body = ['skipped' => true, 'busy' => true];
             return;
         }
         $locked = true;
@@ -133,6 +134,9 @@ $performed = collect_perform($presented, $expected, static function () use (
                 }
                 $data = is_array($probe['data'] ?? null) ? $probe['data'] : [];
                 $ping = $probe['ping'] ?? null;
+                // 기록 시각은 실제 조회 시각이 아니라 수집 시작 시각이다. 재시도 대기로 수십 초 늦게
+                // 조회해도 다음 수집의 신선도 검사(4분)가 늘 같은 간격을 보도록 일부러 맞춘다.
+                // 그래서 자정 직전에 시작한 수집은 자정 뒤에 조회한 결과도 전날에 들어간다.
                 checks_insert(
                     $pdo,
                     $serverId,

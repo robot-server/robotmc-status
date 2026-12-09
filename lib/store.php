@@ -39,9 +39,14 @@ function checks_table_missing(PDOException $e): bool
         || (string) $e->getCode() === '42S02';
 }
 
+/**
+ * 다른 수집이 잠금을 쥐고 있으면 기다리지 않고 false를 반환한다.
+ * 잠금을 쥔 수집은 재시도 대기로 수십 초를 쓰므로, 기다리면 EventBridge 대기(약 5초)를 넘긴다.
+ * 기다려 얻더라도 그 사이 기록이 들어가 신선도 검사에서 건너뛰게 된다.
+ */
 function checks_collect_lock(PDO $pdo): bool
 {
-    $statement = $pdo->query("SELECT GET_LOCK('robotmc_status_collect', 15)");
+    $statement = $pdo->query("SELECT GET_LOCK('robotmc_status_collect', 0)");
     $got = $statement === false ? false : $statement->fetchColumn();
     return (string) $got === '1';
 }
