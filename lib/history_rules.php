@@ -10,6 +10,7 @@ require_once __DIR__ . '/servers.php';
 
 const HISTORY_DAYS = 90;
 const HISTORY_INCIDENT_GAP_SECONDS = 600;
+const HISTORY_INCIDENT_MIN_SAMPLES = 2;
 
 function history_parse_utc(string $value): DateTimeImmutable
 {
@@ -136,6 +137,8 @@ function history_bucket_days(array $checks, DateTimeImmutable $now): array
 
 /**
  * 오프라인이 이어지고 맞닿은 샘플 간격이 10분 이하인 구간만 하나의 장애다.
+ * 오프라인 샘플이 하나뿐인 구간은 길이를 알 수 없는 순간 끊김이라 장애로 치지 않는다.
+ * 그 샘플은 가동률과 날짜 색에는 그대로 들어간다.
  * 길이는 첫 샘플부터 마지막 샘플까지이며, 그 뒤의 빈 시간이나 현재 시각까지 늘리지 않는다.
  *
  * @param list<array<string, mixed>> $checks
@@ -172,11 +175,12 @@ function history_incidents(array $checks): array
         $continues = $current !== null && $gap !== null && $gap <= HISTORY_INCIDENT_GAP_SECONDS;
         if ($continues) {
             $current['end'] = $item['at'];
+            $current['samples']++;
         } else {
             if ($current !== null) {
                 $runs[] = $current;
             }
-            $current = ['start' => $item['at'], 'end' => $item['at']];
+            $current = ['start' => $item['at'], 'end' => $item['at'], 'samples' => 1];
         }
         $previousAt = $item['at'];
     }
@@ -186,6 +190,9 @@ function history_incidents(array $checks): array
 
     $incidents = [];
     foreach ($runs as $run) {
+        if ($run['samples'] < HISTORY_INCIDENT_MIN_SAMPLES) {
+            continue;
+        }
         $incidents[] = [
             'start' => $run['start']->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s'),
             'end' => $run['end']->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s'),

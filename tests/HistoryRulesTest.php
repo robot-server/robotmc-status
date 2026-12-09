@@ -33,15 +33,17 @@ final class HistoryRulesTest extends TestCase
     {
         $split = history_incidents([
             ['checked_at' => '2026-10-01 00:00:00', 'online' => '0'],
+            ['checked_at' => '2026-10-01 00:05:00', 'online' => 0],
             ['checked_at' => '2026-10-01 00:20:00', 'online' => 0],
+            ['checked_at' => '2026-10-01 00:25:00', 'online' => false],
         ]);
         self::assertCount(2, $split);
         self::assertSame('2026-10-01 00:20:00', $split[0]['start']);
-        self::assertSame('2026-10-01 00:20:00', $split[0]['end']);
-        self::assertSame(0, $split[0]['duration_seconds']);
+        self::assertSame('2026-10-01 00:25:00', $split[0]['end']);
+        self::assertSame(300, $split[0]['duration_seconds']);
         self::assertSame('2026-10-01 00:00:00', $split[1]['start']);
-        self::assertSame('2026-10-01 00:00:00', $split[1]['end']);
-        self::assertSame(0, $split[1]['duration_seconds']);
+        self::assertSame('2026-10-01 00:05:00', $split[1]['end']);
+        self::assertSame(300, $split[1]['duration_seconds']);
 
         $joined = history_incidents([
             ['checked_at' => '2026-10-01 03:00:00', 'online' => false],
@@ -51,15 +53,22 @@ final class HistoryRulesTest extends TestCase
         self::assertSame('2026-10-01 03:00:00', $joined[0]['start']);
         self::assertSame('2026-10-01 03:10:00', $joined[0]['end']);
         self::assertSame(600, $joined[0]['duration_seconds']);
+    }
+
+    public function testSingleOfflineSampleIsNotAnIncidentButStillCountsAsDowntime(): void
+    {
+        $isolated = history_incidents([
+            ['checked_at' => '2026-10-01 00:00:00', 'online' => false],
+            ['checked_at' => '2026-10-01 00:20:00', 'online' => false],
+        ]);
+        self::assertSame([], $isolated);
 
         $brokenByOnline = history_incidents([
             ['checked_at' => '2026-10-01 05:00:00', 'online' => false],
             ['checked_at' => '2026-10-01 05:01:00', 'online' => true],
             ['checked_at' => '2026-10-01 05:02:00', 'online' => false],
         ]);
-        self::assertCount(2, $brokenByOnline);
-        self::assertSame(0, $brokenByOnline[0]['duration_seconds']);
-        self::assertSame(0, $brokenByOnline[1]['duration_seconds']);
+        self::assertSame([], $brokenByOnline);
 
         $now = new DateTimeImmutable('2026-10-04 12:00:00', new DateTimeZone('UTC'));
         $summary = history_summarize([
@@ -67,11 +76,11 @@ final class HistoryRulesTest extends TestCase
         ], $now);
         $byDate = $this->daysByDate($summary['days']);
         self::assertSame('red', $byDate['2026-10-01']['color']);
+        self::assertSame(0, $byDate['2026-10-01']['online']);
         self::assertSame('gray', $byDate['2026-10-02']['color']);
         self::assertSame(0, $byDate['2026-10-02']['samples']);
-        self::assertCount(1, $summary['incidents']);
-        self::assertSame('2026-10-01 00:00:00', $summary['incidents'][0]['end']);
-        self::assertSame(0, $summary['incidents'][0]['duration_seconds']);
+        self::assertSame(0.0, $summary['uptime']);
+        self::assertSame([], $summary['incidents']);
     }
 
     public function testPartialDayAtNinetyPercentIsYellowAndUnderNinetyIsRed(): void

@@ -14,11 +14,19 @@ final class HistoryServersTest extends TestCase
             ['id' => 1, 'host' => '2001:db8::1', 'port' => 25565, 'name' => 'A'],
             ['id' => 2, 'host' => 'beta.example', 'port' => 25566, 'name' => 'B'],
         ];
-        $sampleA = [
-            'checked_at' => '2026-10-04 01:00:00',
-            'online' => false,
-            'ping_ms' => null,
-            'server_id' => 1,
+        $samplesA = [
+            [
+                'checked_at' => '2026-10-04 01:00:00',
+                'online' => false,
+                'ping_ms' => null,
+                'server_id' => 1,
+            ],
+            [
+                'checked_at' => '2026-10-04 01:05:00',
+                'online' => false,
+                'ping_ms' => null,
+                'server_id' => 1,
+            ],
         ];
         $sampleB = [
             'checked_at' => '2026-10-04 02:00:00',
@@ -28,7 +36,7 @@ final class HistoryServersTest extends TestCase
         ];
 
         $onlyB = history_summarize_servers([$sampleB], $servers, $now);
-        $both = history_summarize_servers([$sampleA, $sampleB], $servers, $now);
+        $both = history_summarize_servers([...$samplesA, $sampleB], $servers, $now);
 
         self::assertSame('2001:db8::1', $both[0]['host']);
         self::assertSame(25565, $both[0]['port']);
@@ -83,11 +91,19 @@ final class HistoryServersTest extends TestCase
             ['id' => 1, 'host' => 'moved.example', 'port' => 25565, 'name' => 'A'],
             ['id' => 2, 'host' => 'beta.example', 'port' => 25566, 'name' => 'B'],
         ];
-        $sampleA = [
-            'checked_at' => '2026-10-04 01:00:00',
-            'online' => false,
-            'ping_ms' => null,
-            'server_id' => 1,
+        $samplesA = [
+            [
+                'checked_at' => '2026-10-04 01:00:00',
+                'online' => false,
+                'ping_ms' => null,
+                'server_id' => 1,
+            ],
+            [
+                'checked_at' => '2026-10-04 01:05:00',
+                'online' => false,
+                'ping_ms' => null,
+                'server_id' => 1,
+            ],
         ];
         $sampleB = [
             'checked_at' => '2026-10-04 02:00:00',
@@ -97,7 +113,7 @@ final class HistoryServersTest extends TestCase
         ];
 
         $onlyB = history_summarize_servers([$sampleB], $servers, $now);
-        $both = history_summarize_servers([$sampleA, $sampleB], $servers, $now);
+        $both = history_summarize_servers([...$samplesA, $sampleB], $servers, $now);
         self::assertSame('moved.example', $both[0]['host']);
         self::assertSame(1, $both[0]['id']);
         self::assertNotSame($onlyB[0]['uptime'], $both[0]['uptime']);
