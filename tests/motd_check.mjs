@@ -263,6 +263,7 @@ function makeBlock() {
 function loadPage() {
     const renderOnline = extractFunction(indexSource, 'renderOnline');
     const showSection = extractFunction(indexSource, 'showSection');
+    const formatLocalTime = extractFunction(indexSource, 'formatLocalTime');
     assert.match(indexSource, /<script src="motd\.js"><\/script>/);
     assert.match(renderOnline, /fillOnlineMotd\(block\.querySelector\('\.online-motd'\), d\.description\)/);
     assert.doesNotMatch(renderOnline, /\.online-motd'\)\.textContent/);
@@ -277,7 +278,7 @@ function loadPage() {
     sandbox.globalThis = sandbox;
     sandbox.document = { createElement: makeElement };
     vm.runInNewContext(
-        motdSource + '\n' + showSection + '\n' + renderOnline + '\n' +
+        motdSource + '\n' + showSection + '\n' + formatLocalTime + '\n' + renderOnline + '\n' +
         'this.__env = { window: typeof window, require: typeof require, module: typeof module, renderOnline: typeof renderOnline, motdRuns: typeof motdRuns, fillOnlineMotd: typeof fillOnlineMotd };',
         sandbox,
         { filename: 'motd.js' }
@@ -500,6 +501,7 @@ function normColor(value) {
 function writeFixture(dir) {
     const renderOnline = extractFunction(indexSource, 'renderOnline');
     const showSection = extractFunction(indexSource, 'showSection');
+    const formatLocalTime = extractFunction(indexSource, 'formatLocalTime');
     const inline = (source) => source.replace(/<\/script/gi, '<\\/script');
     const html = `<!DOCTYPE html>
 <html>
@@ -539,6 +541,7 @@ ${inline(motdSource)}
 </script>
 <script>
 ${inline(showSection)}
+${inline(formatLocalTime)}
 ${inline(renderOnline)}
 const SAMPLE = ${JSON.stringify(SAMPLE)};
 function readMotd(el) {
