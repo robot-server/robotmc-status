@@ -544,6 +544,20 @@ function index_refresh_bar(string $marginClass): void
         });
     }
 
+    // 조회 시각은 보는 사람의 시간대로 보여 준다. 기록은 한국 시간 날짜로 집계하므로 formatKst를 쓴다.
+    function formatLocalTime(value) {
+        if (!value) {
+            return '-';
+        }
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) {
+            return String(value);
+        }
+        const pad = (number) => String(number).padStart(2, '0');
+        return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate())
+            + ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds());
+    }
+
     function renderOnline(block, payload) {
         const d = payload.data || {};
         const players = d.players || {};
@@ -553,7 +567,7 @@ function index_refresh_bar(string $marginClass): void
         block.querySelector('.online-players-max').textContent = players.max ?? 0;
         block.querySelector('.online-version').textContent = version.name || 'Unknown';
         block.querySelector('.online-ping').textContent = payload.ping ?? '-';
-        block.querySelector('.online-timestamp').textContent = payload.timestamp || '-';
+        block.querySelector('.online-timestamp').textContent = formatLocalTime(payload.timestamp);
 
         const sampleWrap = block.querySelector('.online-sample-wrap');
         const sample = block.querySelector('.online-sample');

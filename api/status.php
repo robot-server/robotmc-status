@@ -7,7 +7,7 @@ header('Cache-Control: no-store');
 function respond(int $httpStatus, array $payload): void
 {
     http_response_code($httpStatus);
-    $payload['timestamp'] = date('Y-m-d H:i:s');
+    $payload['timestamp'] = gmdate('Y-m-d\TH:i:s\Z');
     echo json_encode($payload, JSON_UNESCAPED_UNICODE);
     exit;
 }
@@ -78,7 +78,7 @@ try {
             'ping' => null,
             'data' => null,
             'error' => 'unknown server',
-            'timestamp' => date('Y-m-d H:i:s'),
+            'timestamp' => gmdate('Y-m-d\TH:i:s\Z'),
         ], JSON_UNESCAPED_UNICODE);
         exit;
     }
