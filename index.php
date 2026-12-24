@@ -86,8 +86,9 @@ function index_refresh_bar(string $marginClass): void
             transition: opacity 0.2s ease;
         }
 
+        /* Tailwind CDN의 .flex가 나중에 들어와 덮어쓰므로 !important가 필요하다. */
         .is-hidden {
-            display: none;
+            display: none !important;
         }
 
         .is-fading {
@@ -171,6 +172,47 @@ function index_refresh_bar(string $marginClass): void
         }
         .dark .history-cell:focus-visible {
             outline-color: #93c5fd;
+        }
+        /* 첫 응답 전에는 회색 막대가 '데이터 없음'으로 읽히지 않도록 빛이 훑고 지나가게 한다. */
+        .history.is-loading .history-cells {
+            position: relative;
+            overflow: hidden;
+        }
+        .history.is-loading .history-cells::after {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(100deg, transparent 20%, rgb(255 255 255 / 0.75) 50%, transparent 80%);
+            transform: translateX(-100%);
+            animation: history-shimmer 1.6s ease-in-out 200ms infinite;
+        }
+        .dark .history.is-loading .history-cells::after {
+            background: linear-gradient(100deg, transparent 20%, rgb(255 255 255 / 0.22) 50%, transparent 80%);
+        }
+        .history.is-loading .history-uptime::before {
+            content: '';
+            display: inline-block;
+            width: 3rem;
+            height: 0.75em;
+            border-radius: 0.25rem;
+            background: #d4d4d8;
+        }
+        .dark .history.is-loading .history-uptime::before {
+            background: #3f3f46;
+        }
+        /* 글자가 들어올 때 화면이 밀리지 않도록 한 줄 높이만 비워 둔다. */
+        .history.is-loading .history-last::before {
+            content: '\00a0';
+        }
+        @keyframes history-shimmer {
+            to {
+                transform: translateX(100%);
+            }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .history.is-loading .history-cells::after {
+                display: none;
+            }
         }
         .server-popover {
             position: fixed;
@@ -362,18 +404,18 @@ function index_refresh_bar(string $marginClass): void
 
         <?php index_refresh_bar('mt-3'); ?>
 
-        <section class="history mt-8" aria-labelledby="history-heading">
+        <section class="history is-loading mt-8" aria-labelledby="history-heading" aria-busy="true">
             <div class="flex items-baseline justify-between gap-3 mb-3">
                 <h2 id="history-heading" class="text-sm font-medium text-zinc-700 dark:text-zinc-300">지난 90일</h2>
-                <p class="history-uptime text-sm text-zinc-500 dark:text-zinc-400">—</p>
+                <p class="history-uptime text-sm text-zinc-500 dark:text-zinc-400"></p>
             </div>
             <div class="history-cells flex gap-px" role="list" aria-label="지난 90일">
                 <?php for ($historyCell = 0; $historyCell < 90; $historyCell++): ?>
                     <div class="history-cell" data-color="gray" role="listitem"></div>
                 <?php endfor; ?>
             </div>
-            <p class="history-empty mt-3 text-sm text-zinc-500 dark:text-zinc-400">아직 기록이 없습니다</p>
-            <p class="history-last mt-2 text-xs text-zinc-500 dark:text-zinc-400">마지막 수집 없음</p>
+            <p class="history-empty is-hidden mt-3 text-sm text-zinc-500 dark:text-zinc-400">아직 기록이 없습니다</p>
+            <p class="history-last mt-2 text-xs text-zinc-500 dark:text-zinc-400"></p>
             <div class="history-incidents-wrap mt-4 is-hidden">
                 <p class="history-incidents-label text-xs text-zinc-500 dark:text-zinc-400 mb-2">끊긴 구간</p>
                 <ul class="history-incidents text-sm text-zinc-700 dark:text-zinc-300 space-y-1"></ul>
@@ -854,12 +896,29 @@ function index_refresh_bar(string $marginClass): void
             lastNode.textContent = data?.last_checked_at
                 ? '마지막 수집 ' + formatKst(data.last_checked_at)
                 : '마지막 수집 없음';
+            lastNode.classList.remove('is-hidden');
         }
 
         renderIncidentSelection(block);
+        finishHistoryLoading(block);
+    }
+
+    function finishHistoryLoading(block) {
+        const history = block.querySelector('.history');
+        history?.classList.remove('is-loading');
+        history?.removeAttribute('aria-busy');
     }
 
     function showHistoryError(block) {
+        // 첫 로딩이 실패했을 때만 비운다. 이후 갱신이 실패하면 이미 그린 기록을 그대로 둔다.
+        if (block.querySelector('.history.is-loading')) {
+            const uptimeNode = block.querySelector('.history-uptime');
+            if (uptimeNode) {
+                uptimeNode.textContent = '—';
+            }
+            block.querySelector('.history-last')?.classList.add('is-hidden');
+            finishHistoryLoading(block);
+        }
         const emptyNode = block.querySelector('.history-empty');
         if (emptyNode) {
             emptyNode.textContent = '기록을 불러오지 못했습니다';
@@ -956,6 +1015,7 @@ function index_refresh_bar(string $marginClass): void
         setInterval(loadHistory, 300000);
     } catch (e) {
         // 기록 UI 초기화 실패는 실시간 갱신을 멈추지 않는다.
+        document.querySelectorAll('.server-block').forEach((block) => showHistoryError(block));
     }
 </script>
 </body>
