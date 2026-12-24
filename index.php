@@ -86,8 +86,9 @@ function index_refresh_bar(string $marginClass): void
             transition: opacity 0.2s ease;
         }
 
+        /* Tailwind CDN의 .flex가 나중에 들어와 덮어쓰므로 !important가 필요하다. */
         .is-hidden {
-            display: none;
+            display: none !important;
         }
 
         .is-fading {
